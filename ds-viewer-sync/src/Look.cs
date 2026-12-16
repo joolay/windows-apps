@@ -13,7 +13,7 @@ namespace DsvCompanion
         public static readonly Color Ground = C(0xF4F7F8), Line = C(0xDBE3E6), Ink = C(0x14262B), Soft = C(0x4C6067), Main = C(0x0B5C63), MainOver = C(0x08484E), Pick = C(0xE0EFF0), PickInk = C(0x0B4F56), Edge = C(0x9FB2B8), Warn = C(0xA32020);
         public static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
         // pictures from the icon font that comes with Windows
-        public const string Home = "", Screen = "", Cloud = "", Disk = "", Box = "", List = "", Check = "", Arrows = "", Alert = "";
+        public const string Home = "", Screen = "", Cloud = "", Disk = "", Box = "", List = "", Check = "", Arrows = "", Alert = "", Usb = "\uE88E", Down = "\uE896";
         public static Font Icons(float size) { return new Font("Segoe MDL2 Assets", size); }
         public static Font Bold(float size) { return new Font("Segoe UI Semibold", size); }
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -57,6 +57,18 @@ namespace DsvCompanion
         {
             var g = e.Graphics; g.Clear(Parent.BackColor); g.SmoothingMode = SmoothingMode.AntiAlias; int h = Height - 1, w = Width - 1; using (var p = Look.Round(new Rectangle(0, 0, w, h), h)) using (var b = new SolidBrush(Rest)) g.FillPath(b, p);
             if (part > 0) using (var p = Look.Round(new Rectangle(0, 0, Math.Max(h + 1, (int)(w * part)), h), h)) using (var b = new SolidBrush(Fill)) g.FillPath(b, p);
+        }
+    }
+
+    // a coloured bar that says how things stand: a sign, a short sentence and what it means
+    class Band : Card
+    {
+        public const int Grey = 0, Good = 1, Busy = 2, Care = 3, Bad = 4; readonly Sign sign = new Sign(); readonly Label head = new Label(), text = new Label(); string shown = "";
+        public Band(int textWidth) { Edge = Color.Empty; Corner = 13; head.Font = Look.Bold(15f); head.AutoEllipsis = text.AutoEllipsis = true; head.UseMnemonic = text.UseMnemonic = false; TrayForm.Put(this, sign, 22, 22, 48, 48); TrayForm.Put(this, head, 86, 15, textWidth, 32); TrayForm.Put(this, text, 88, 47, textWidth, 40); }
+        public void Display(int mood, string title, string more, string icon = null)
+        {
+            string s = mood + title + "|" + more + icon; if (s == shown) return; shown = s; int[] back = { 0xE6ECEE, 0xDFF0EA, 0xE0ECF8, 0xFBECD9, 0xF9E3E3 }, ink = { 0x14262B, 0x12382C, 0x14344F, 0x4F2F07, 0x4C1010 }, dot = { 0x4C6067, 0x1B7A57, 0x256AA8, 0xAD5D0C, 0xA32020 }; string[] signs = { Look.Cloud, Look.Check, Look.Arrows, Look.Alert, Look.Alert };
+            BackColor = Look.C(back[mood]); head.ForeColor = text.ForeColor = Look.C(ink[mood]); sign.Fill = Look.C(dot[mood]); sign.Icon = icon ?? signs[mood]; head.Text = title; text.Text = more; Invalidate(true);
         }
     }
 

@@ -1,6 +1,6 @@
 // Archived patients in a file of their own, for a USB drive that is kept elsewhere.
 // It is an ordinary zip: the pictures can be opened on any computer, and archive.json holds everything needed to bring a patient back, even into a new system.
-// Order matters: write, flush, read everything back and compare, and only then tell the Umbrel, which is what frees the space.
+// Order matters: write, flush, read everything back and compare, and only then tell the server, which is what frees the space.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -29,7 +29,7 @@ namespace DsvCompanion
         public static Report Create(Store st, SyncClient sync, int years, List<ArchivePatient> who, string folder, Action<string> tell)
         {
             if (years < MinYears) throw new ArgumentException("Choose " + MinYears + " years or more."); if (who.Count == 0) throw new ArgumentException("Nobody is ticked.");
-            if (sync == null || !sync.Caught || st.Pending > 0) throw new InvalidOperationException("This PC must be connected to the Umbrel and in step with it first.");
+            if (sync == null || !sync.Caught || st.Pending > 0) throw new InvalidOperationException("This PC must be connected to the server and in step with it first.");
             string p = Outside.Check(st.Root, folder); if (p != null) throw new IOException(p); long need = 64L << 20, total; foreach (var x in who) need += x.Size; if (!folder.StartsWith("\\\\") && Care.FreeOn(folder, out total) < need) throw new IOException("Not enough space there: " + Care.Size(need) + " is needed.");
             var rep = new Report(); string stamp = DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture); int at = 0, part = 0;
             while (at < who.Count)
@@ -60,7 +60,7 @@ namespace DsvCompanion
                     File.Move(tmp, path);
                 }
                 catch { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } throw; }
-                tell("Telling the Umbrel..."); var skipped = sync.Stored(years, name, uids, new List<string>(files.Keys)); rep.Files.Add(path); rep.Done += uids.Count - skipped.Count; foreach (var u in skipped) rep.Left.Add(who.Find(x => x.Uid == u).Label);
+                tell("Telling the server..."); var skipped = sync.Stored(years, name, uids, new List<string>(files.Keys)); rep.Files.Add(path); rep.Done += uids.Count - skipped.Count; foreach (var u in skipped) rep.Left.Add(who.Find(x => x.Uid == u).Label);
             }
             return rep;
         }

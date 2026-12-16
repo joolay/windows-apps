@@ -82,7 +82,7 @@ namespace DsvCompanion
             foreach (var n in all)
             {
                 if (progress != null) progress(++i, all.Count); if (!st.Has(n)) continue; string to = Path.Combine(dest, "files", n.Substring(0, 2), n); if (File.Exists(to) && Store.HashOf(to) == n.Substring(0, 64)) continue;
-                if (!st.Check(n)) continue;   // damaged here: set aside, and fetched again from the Umbrel at the new place
+                if (!st.Check(n)) continue;   // damaged here: set aside, and fetched again from the server at the new place
                 Directory.CreateDirectory(Path.GetDirectoryName(to)); for (int tries = 0; ; tries++) { string tmp = to + ".part"; Store.CopyFlushed(st.PathOf(n), tmp); if (Store.HashOf(tmp) == n.Substring(0, 64)) { if (File.Exists(to)) File.Delete(to); File.Move(tmp, to); break; } File.Delete(tmp); if (tries == 2) throw new IOException("The new drive does not store files correctly. Nothing was switched."); }
                 copied++;
             }

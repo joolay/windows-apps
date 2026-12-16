@@ -149,7 +149,7 @@ namespace DsvCompanion
                     {
                         var r = st.Row("image", iid); string name = r == null ? null : r[cmd == 1 ? "File" : "Wav"] as string; string path = name == null ? null : st.PathOf(name);
                         if (path == null || !File.Exists(path)) { Reply(s, cmd, false, "This file has not arrived on this PC yet."); continue; }
-                        if (new FileInfo(path).Length < 64 << 20 && !st.Check(name)) { FoundDamage(); Reply(s, cmd, false, "This file was damaged on this PC. A good copy is being fetched from the Umbrel."); continue; }
+                        if (new FileInfo(path).Length < 64 << 20 && !st.Check(name)) { FoundDamage(); Reply(s, cmd, false, "This file was damaged on this PC. A good copy is being fetched from the server."); continue; }
                         using (var f = File.OpenRead(path)) { Reply(s, cmd, true, new Dictionary<string, object> { { "FileName", I(p, "pid") + "-" + I(p, "sid") + "-" + iid + Path.GetExtension(path) }, { "FileSize", f.Length } }); try { f.CopyTo(s); } catch (IOException) { return; } }   // DS Viewer hangs up once it sees that its cached copy has the same size
                     }
                     else if (cmd == 2 || cmd == 5)

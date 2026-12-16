@@ -159,7 +159,7 @@ namespace DsvCompanion
             string aside = Path.Combine(root, "damaged", "database-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")); Directory.CreateDirectory(aside); foreach (var x in new[] { "", "-wal", "-shm" }) if (File.Exists(f + x)) File.Move(f + x, Path.Combine(aside, "companion.db" + x));
             File.Copy(good, f); broken = Path.Combine(aside, "companion.db"); log("The database was damaged. The backup " + Path.GetFileName(good) + " is now used; the damaged one was kept."); return new Sql(f);
         }
-        // Newer work comes back from the Umbrel. What had not been sent yet is read from the damaged database as far as possible.
+        // Newer work comes back from the server. What had not been sent yet is read from the damaged database as far as possible.
         void Salvage(string broken)
         {
             int n = 0; try
@@ -330,7 +330,7 @@ namespace DsvCompanion
             try { return HashOf(path) == file.Substring(0, 64); }
             catch (IOException e) { int w = e.HResult & 0xFFFF; if (w == 23 || w == 1117 || w == 1392) return false; throw; }   // unreadable sectors; anything else (file in use) is not damage
         }
-        // Is the file still exactly what was saved? A damaged one is set aside, never deleted, and a good copy is then fetched from the Umbrel.
+        // Is the file still exactly what was saved? A damaged one is set aside, never deleted, and a good copy is then fetched from the server.
         public bool Check(string file)
         {
             string p = PathOf(file); if (!File.Exists(p)) return false; if (SameAsName(p, file) || SameAsName(p, file)) { MarkChecked(file); return true; }
