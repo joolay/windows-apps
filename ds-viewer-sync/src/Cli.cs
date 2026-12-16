@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 
+[assembly: System.Reflection.AssemblyTitle("dsv-send")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+
 namespace DsvCompanion
 {
     static class Cli
@@ -50,6 +53,7 @@ namespace DsvCompanion
                     Console.WriteLine("Done. Sent " + r.Sent + ", already there " + r.Already + ", skipped " + r.Skipped + ", failed " + r.Failed + ".");
                     return r.Failed == 0 ? 0 : 1;
                 }
+                Console.WriteLine("dsv-send " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3)); if (cmd == "version" || cmd == "--version") return 0;
                 Console.WriteLine("Usage: dsv-send list|export|test|send [--folder <DS Viewer>] [--host <ip>] [--port <n>] [--server-aet <name>] [--my-aet <name>] [--out <folder>] [--resend]");
                 return 2;
             }

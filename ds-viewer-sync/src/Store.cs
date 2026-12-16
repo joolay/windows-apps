@@ -112,6 +112,8 @@ namespace DsvCompanion
 
     public class Kind { public string Table, Id; public string[] Fields; public HashSet<string> Numbers; }
 
+    public class BlankPatient { public string Uid, Label, Added, Note; public long Studies, Binned; public bool New; public bool Keep { get { return New || Note != "" || Binned > 0; } } }
+
     public class Store : IDisposable
     {
         public readonly string Root; public readonly object Gate = new object(); public readonly Sql Db; readonly Action<string> log;
@@ -311,6 +313,23 @@ namespace DsvCompanion
             if (moved > 0) log(moved + " image(s) did not fit and were moved to an extra study"); return moved;
         }
         public long Count(string table) { lock (Gate) return (long)Db.One("SELECT COUNT(*) FROM " + table + " WHERE Deleted=0" + (table == "Patient" ? " AND COALESCE(Archived,0)=0" : table == "Image" ? " AND COALESCE(PatientUid,'') NOT IN (SELECT Uid FROM Patient WHERE Archived>0)" : "")); }
+        // Patients without a single image. Counted apart: images in the recycle bin (deleted themselves, or with their study).
+        public List<BlankPatient> Blanks()
+        {
+            var l = new List<BlankPatient>(); string since = DateTime.Now.AddDays(-14).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            lock (Gate) foreach (var r in Db.Run("SELECT p.Uid,p.PatientNo,p.FirstName,p.LastName,p.PComments,p.PCreatedOn,COALESCE(s.n,0) Studies,COALESCE(i.gone,0) Binned FROM Patient p LEFT JOIN (SELECT PatientUid u,COUNT(*) n FROM Study WHERE Deleted=0 GROUP BY PatientUid) s ON s.u=p.Uid LEFT JOIN (SELECT m.PatientUid u,SUM(CASE WHEN m.Deleted=0 AND COALESCE(t.Deleted,0)=0 THEN 1 ELSE 0 END) live,SUM(CASE WHEN m.Deleted=0 AND COALESCE(t.Deleted,0)=0 THEN 0 ELSE 1 END) gone FROM Image m LEFT JOIN Study t ON t.Uid=m.StudyUid GROUP BY m.PatientUid) i ON i.u=p.Uid WHERE p.Deleted=0 AND COALESCE(i.live,0)=0 ORDER BY p.PCreatedOn,p.LastName,p.FirstName"))
+            {
+                string made = r["PCreatedOn"] as string ?? ""; var b = new BlankPatient { Uid = (string)r["Uid"], Label = ((r["LastName"] as string ?? "") + ", " + (r["FirstName"] as string ?? "")).Trim(',', ' '), Added = made, Note = (r["PComments"] as string ?? "").Trim(), Studies = Convert.ToInt64(r["Studies"]), Binned = Convert.ToInt64(r["Binned"]), New = string.CompareOrdinal(made, since) >= 0 };
+                string no = (r["PatientNo"] as string ?? "").Trim(); if (no != "") b.Label += (b.Label == "" ? "" : "  ") + "(" + no + ")"; if (b.Label == "") b.Label = "(no name)"; l.Add(b);
+            }
+            return l;
+        }
+        // Marks them deleted, like deleting in DS Viewer. Whoever got an image since the list was made stays.
+        public int ClearBlanks(ICollection<string> uids)
+        {
+            int n = 0; var still = new HashSet<string>(); foreach (var b in Blanks()) still.Add(b.Uid);
+            foreach (var u in uids) if (still.Contains(u) && Tx(() => (long)Db.One("SELECT COUNT(*) FROM Image m LEFT JOIN Study t ON t.Uid=m.StudyUid WHERE m.PatientUid=? AND m.Deleted=0 AND COALESCE(t.Deleted,0)=0", u)) == 0) { Change("patient", u, D("Deleted", 1), 0); n++; } return n;
+        }
         public long ArchivedCount { get { lock (Gate) return (long)Db.One("SELECT COUNT(*) FROM Patient WHERE Deleted=0 AND Archived>0"); } }
         // files that only archived patients use, where the owner chose to free the space on the PCs
         public List<string> Releasable(int limit) { var l = new List<string>(); lock (Gate) foreach (var r in Db.Run("SELECT n FROM (SELECT File n, PatientUid p FROM Image UNION ALL SELECT Wav, PatientUid FROM Image) WHERE n IS NOT NULL GROUP BY n HAVING SUM(CASE WHEN p IN (SELECT Uid FROM Patient WHERE Archived>=2) THEN 0 ELSE 1 END)=0")) if (l.Count < limit && Has((string)r["n"])) l.Add((string)r["n"]); return l; }

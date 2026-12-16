@@ -4,6 +4,9 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyTitle("DSV Companion")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+
 namespace DsvCompanion
 {
     public class MainForm : Form
@@ -20,7 +23,7 @@ namespace DsvCompanion
 
         public MainForm()
         {
-            Text = "DS Viewer to DICOM server"; Font = new Font("Segoe UI", 9f); ClientSize = new Size(860, 640); MinimumSize = new Size(720, 480); StartPosition = FormStartPosition.CenterScreen;
+            Text = "DS Viewer to DICOM server " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3); Font = new Font("Segoe UI", 9f); ClientSize = new Size(860, 640); MinimumSize = new Size(720, 480); StartPosition = FormStartPosition.CenterScreen;
             var s = Settings.Load(); root.Text = s.Root; host.Text = s.Host; port.Text = s.Port.ToString(); called.Text = s.Called; calling.Text = s.Calling;
 
             var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(10, 10, 10, 0) };

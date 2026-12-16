@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("DS Viewer Sync")]
 [assembly: System.Reflection.AssemblyProduct("DS Viewer Sync")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
 
 namespace DsvCompanion
 {
@@ -81,6 +81,7 @@ namespace DsvCompanion
             Put(pages[3], driveList, 26, 62, 680, 336); var d = Page(3, 408, 108); Put(d, new Label { Text = "Backups", Font = Look.Bold(10.5f) }, 20, 12, 200, 22); space.ForeColor = Look.Soft; space.AutoEllipsis = true; Put(d, space, 20, 36, 360, 64); far.Text = "Backup place..."; Put(d, far, 400, 35, 128, 38); restore.Text = "Restore..."; Put(d, restore, 538, 35, 98, 38);
             // 4. archive
             var r = Page(4, 66, 220); archived.Font = Look.Bold(13f); Put(r, archived, 19, 16, 616, 30); Put(r, new Label { Text = "Patients without activity for 10 years or more can be moved to a file on a USB drive. They leave DS Viewer and free the space. Patients can be brought back from the file at any time.", ForeColor = Look.Soft }, 20, 52, 616, 66); Put(r, new Label { Text = "The file is not encrypted. Lock the drive away and keep a second copy.", ForeColor = Look.Soft }, 20, 122, 616, 24); archive.Text = "Open the archive..."; archive.Primary = true; Put(r, archive, 20, 162, 160, 38);
+            var bl = Page(4, 300, 132); Put(bl, new Label { Text = "Patients without images", Font = Look.Bold(10.5f) }, 20, 14, 400, 24); Put(bl, new Label { Text = "Shows who has no X-ray or photo, so you can clear them from DS Viewer.", ForeColor = Look.Soft }, 20, 42, 616, 24); var blank = new FlatBtn { Text = "Show patients without images..." }; Put(bl, blank, 20, 76, 236, 38); blank.Click += (o, e) => { using (var w0 = new BlankForm(st, sync, Log)) w0.ShowDialog(this); Tick(); };
             // 5. activity
             var l = Page(5, 66, 446); logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical; logBox.BackColor = Color.White; logBox.BorderStyle = BorderStyle.None; Put(l, logBox, 14, 14, 634, 418);
 
