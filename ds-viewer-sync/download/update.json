@@ -1,0 +1,14 @@
+{
+    "version":  "1.2.0",
+    "size":  630272,
+    "sha256":  "d4423c57940ea0dd16ca4f8f3a12ce0939d0d2ec9900899fa47028d955b05a31",
+    "notes":  [
+                  "This PC can now be the server for the other PCs (Server tab)",
+                  "The program says clearly whether the server accepted the link",
+                  "Edit, batch adjust and recycle bin on the server\u0027s DS Viewer page",
+                  "Merging keeps the oldest record",
+                  "Storage shows all suitable drives and where the database is",
+                  "New icon, and updates that install by themselves"
+              ],
+    "signature":  "XLwuQa1RyoAmaju1HeJj3KWjdik+szYaizv3Vn3H12A9EDjSrRxEfef2tXAQTIlSSd1BQ8yIk1pKFd0WDS/4q82wTrzso9xv5vhMvZ5rfI9RiIHLCXXJyI7NQYqfgWUzExcmvuWn4DDTYRsvIo5PgCS7mAbFdprP0t+MVuKaISSGJrdrHx2T413qnBWQkWbgO7bXsTpajGfH/9SzuoEvkKEPv+b1JdAhFqAFEBUKdNepIX8aQkiIlrJ0axA0sC47O4VqQFXoJX2qsg04aVmpoJh1/YclIMSKt0TOjf94yNQRekz8rBhPvWtRpusjfBw/2OvyZ1HUHnlswCaXGk/sphpizmMfM4pLHMaf0Nop2JwyS87gRHRmoAtVDG0dEvc1siDmIdcV92JQati0xgc4+EssqUkuHdSXAB5yyNKomCBN+XBSX4dR95cUog8/308h8IX1ITR51Eu2vojuCfq7qaJHPhxuQbi+LTqMOxMpEAbcTp+TsyRIMuReKp2PAxSH"
+}
