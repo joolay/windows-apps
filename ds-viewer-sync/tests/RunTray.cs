@@ -1,0 +1,5 @@
+// Runs the real DS Viewer Sync window, linked to a test server.
+using System; using System.IO; using System.Reflection; using System.Windows.Forms; using DsvCompanion;
+static class RunTray { [STAThread] static void Main(string[] a) { Application.EnableVisualStyles(); var bf = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance; typeof(TrayForm).GetField("FeedAt", bf).SetValue(null, "http://127.0.0.1:1/none");
+  var t = new TrayForm(a[0], int.Parse(a[1]), a[0]); Func<string, object> g = n => typeof(TrayForm).GetField(n, bf).GetValue(t); t.Shown += (o, e) => { ((TextBox)g("address")).Text = a[2]; ((TextBox)g("code")).Text = a[3]; typeof(TrayForm).GetMethod("LinkNow", bf).Invoke(t, null); };
+  new System.Threading.Thread(() => { Console.In.ReadToEnd(); Environment.Exit(0); }) { IsBackground = true }.Start(); t.Show(); Application.Run(); } }
