@@ -13,11 +13,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("DS Viewer Sync Setup")]
 [assembly: AssemblyProduct("DS Viewer Sync")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 static class Setup
 {
-    const string App = "DS Viewer Sync", Version = "1.2.0", Exe = "DS Viewer Sync.exe", Own = "DS Viewer Sync Setup.exe";
+    const string App = "DS Viewer Sync", Version = "1.3.0", Exe = "DS Viewer Sync.exe", Own = "DS Viewer Sync Setup.exe";
     static string dsv, links, startup, uninstallKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DS Viewer Sync", quit = "DSViewerSync-quit-7781"; static string run = ""; static bool quiet, start = true, remove; [DllImport("shell32.dll")] static extern void SHChangeNotify(int what, uint flags, IntPtr a, IntPtr b);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WritePrivateProfileString(string s, string k, string v, string f);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPrivateProfileString(string s, string k, string d, StringBuilder r, int n, string f);
@@ -71,7 +71,7 @@ static class Setup
     static void Label(Form f, string t, int y, int h, bool big = false) { var l = new Label { Text = t }; l.SetBounds(24, y, 472, h); if (big) l.Font = new Font("Segoe UI Semibold", 15f); f.Controls.Add(l); }
     static int Window()
     {
-        int code = 1; using (var f = new Form { Text = App + " Setup", Font = new Font("Segoe UI", 10f), ClientSize = new Size(520, 300), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, StartPosition = FormStartPosition.CenterScreen, BackColor = Color.White, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) })
+        int code = 1; using (var f = new Form { Text = App + " Setup " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3), Font = new Font("Segoe UI", 10f), ClientSize = new Size(520, 300), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, StartPosition = FormStartPosition.CenterScreen, BackColor = Color.White, Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) })
         {
             bool update = File.Exists(Path.Combine(Target, Exe)); var box = new TextBox { Text = dsv ?? "" }; var pick = new Button { Text = "Browse...", FlatStyle = FlatStyle.System }; var go = new Button { Text = remove ? "Remove" : update ? "Update" : "Install", FlatStyle = FlatStyle.System }; var no = new Button { Text = "Cancel", FlatStyle = FlatStyle.System }; var note = new Label { ForeColor = Color.Firebrick };
             Label(f, remove ? "Remove " + App : (update ? "Update " : "Install ") + App, 18, 34, true);
