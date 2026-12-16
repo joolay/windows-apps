@@ -1,0 +1,294 @@
+// DS Viewer Sync: the program that runs next to the clock. Hosts the local database for DS Viewer and keeps it in step with the Umbrel.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: System.Reflection.AssemblyTitle("DS Viewer Sync")]
+[assembly: System.Reflection.AssemblyProduct("DS Viewer Sync")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+
+namespace DsvCompanion
+{
+    static class Ini
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WritePrivateProfileString(string s, string k, string v, string f);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPrivateProfileString(string s, string k, string d, StringBuilder r, int n, string f);
+        public static string Get(string f, string s, string k) { var b = new StringBuilder(500); GetPrivateProfileString(s, k, "", b, 500, f); return b.ToString(); }
+        public static void Set(string f, string s, string k, string v) { if (!WritePrivateProfileString(s, k, v, f)) throw new IOException("Cannot change " + f + " (Windows error " + Marshal.GetLastWin32Error() + ")"); }
+    }
+
+    class TrayForm : Form
+    {
+        const string AppName = "DS Viewer Sync";
+        readonly Store st; readonly DsServer srv; readonly Care care; readonly string home; string working; DateTime lowTold = DateTime.MinValue; SyncClient sync; readonly NotifyIcon tray = new NotifyIcon(); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1500 };
+        readonly string root, logFile; readonly int port; bool quitting, pendingRefresh; bool told; readonly object gate = new object();
+        readonly TextBox folder = new TextBox(), address = new TextBox(), code = new TextBox(), logBox = new TextBox();
+        readonly Label big = new Label(), counts = new Label(), mode = new Label(); readonly FlatBtn import = new FlatBtn(), useSync = new FlatBtn(), useOwn = new FlatBtn(), link = new FlatBtn(), refresh = new FlatBtn(); readonly CheckBox startup = new CheckBox(), always = new CheckBox();
+        readonly FlatBtn copyOnly = new FlatBtn(), move = new FlatBtn(), dropOld = new FlatBtn(), page = new FlatBtn(), far = new FlatBtn(), restore = new FlatBtn(), archive = new FlatBtn(); readonly Label space = new Label(), decide = new Label();
+
+        public TrayForm(string homeFolder, int basePort, string dsv)
+        {
+            home = homeFolder; root = DataPlace.Resolve(home); port = basePort; Directory.CreateDirectory(root); logFile = Path.Combine(root, "log.txt"); st = new Store(root, Log); srv = new DsServer(st, port, Log, false); srv.Start(); Log("Started"); care = new Care(st, Log); Action now = () => { var c = sync; if (c != null) c.Now(); }; care.FoundDamage += now; srv.FoundDamage += now; care.Start();
+            Build(); folder.Text = dsv ?? st.Meta("dsv") ?? Guess(); address.Text = st.Meta("address") ?? ""; always.Checked = st.Meta("always") == "1"; startup.Checked = File.Exists(Shortcut()); Wire(); Connect(); Tick();
+        }
+        static string Guess() { foreach (var p in new[] { Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")), "C:\\DS Viewer" }) if (File.Exists(Path.Combine(p, "Data\\HData.db"))) return p; return "C:\\DS Viewer"; }
+        string IniFile { get { return Path.Combine(folder.Text.Trim(), "Profiles\\handy.ini"); } }
+
+        // ---- the window: a menu on the left, one page at a time on the right
+        readonly Panel[] pages = new Panel[6]; readonly FlatBtn[] menu = new FlatBtn[6]; readonly Card hero = new Card(); readonly Sign sign = new Sign(); readonly Label busy = new Label(), archived = new Label(); readonly Bar going = new Bar { Visible = false }, job = new Bar { Visible = false }; int phase; long goal;
+        readonly Label[] tops = { new Label(), new Label(), new Label(), new Label() }, texts = { new Label(), new Label(), new Label(), new Label() }; readonly FlatBtn[] doors = { new FlatBtn(), new FlatBtn(), new FlatBtn(), new FlatBtn() };
+        void Build()
+        {
+            Text = AppName; Font = new Font("Segoe UI", 10f); ClientSize = new Size(920, 564); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; BackColor = Look.Ground; ForeColor = Look.Ink; tray.Icon = Dot(Color.Gray); Icon = Dot(Look.Main);
+            var side = new Panel { BackColor = Color.White }; Put(this, side, 0, 0, 211, 564); Put(this, new Panel { BackColor = Look.Line }, 211, 0, 1, 564); Put(side, new Label { Text = AppName, Font = Look.Bold(12.5f) }, 22, 20, 186, 30);
+            string[] names = { "Overview", "DS Viewer", "Umbrel", "Storage", "Archive", "Activity" }, icons = { Look.Home, Look.Screen, Look.Cloud, Look.Disk, Look.Box, Look.List };
+            for (int i = 0; i < 6; i++) { int n = i; menu[i] = new FlatBtn { Nav = true, Text = names[i], Icon = icons[i], Font = new Font("Segoe UI", 11f) }; Put(side, menu[i], 12, 66 + i * 46, 187, 42); menu[i].Click += (o, e) => Go(n); pages[i] = new Panel { BackColor = Look.Ground, Visible = false }; Put(this, pages[i], 212, 0, 708, 530); if (i > 0) Put(pages[i], new Label { Text = names[i], Font = Look.Bold(17f) }, 24, 18, 640, 38); }
+            Put(this, busy, 238, 530, 656, 20); Put(this, job, 238, 552, 656, 6); busy.ForeColor = Look.Main; busy.Font = Look.Bold(10f);
+
+            // 0. overview
+            var v = pages[0]; hero.Edge = Color.Empty; hero.Corner = 13; Put(v, hero, 26, 24, 656, 92); Put(hero, sign, 22, 22, 48, 48); big.Font = Look.Bold(17f); big.AutoEllipsis = counts.AutoEllipsis = true; Put(hero, big, 86, 16, 392, 34); Put(hero, counts, 88, 48, 390, 22); Put(hero, going, 88, 74, 384, 7); going.Fill = Look.C(0x256AA8); going.Rest = Look.C(0xBDD3E8); refresh.Text = "Refresh DS Viewer"; refresh.Primary = true; refresh.Font = Look.Bold(10f); Put(hero, refresh, 490, 27, 146, 38);
+            string[] heads = { "DS Viewer", "Umbrel", "Storage", "Archive" }, signs = { Look.Screen, Look.Cloud, Look.Disk, Look.Box }, go = { "Change", "Open PC Sync page", "Manage", "Archive patients" };
+            for (int i = 0; i < 4; i++)
+            {
+                var c = new Card(); Put(v, c, 26 + i % 2 * 336, 134 + i / 2 * 196, 320, 180); Put(c, new Label { Text = signs[i], Font = Look.Icons(11f), ForeColor = Look.Soft, UseMnemonic = false }, 16, 17, 24, 22); Put(c, new Label { Text = heads[i], ForeColor = Look.Soft }, 42, 15, 260, 22);
+                tops[i].Font = Look.Bold(13f); tops[i].AutoEllipsis = true; Put(c, tops[i], 15, 40, 292, 28); texts[i].ForeColor = Look.Soft; texts[i].AutoEllipsis = true; Put(c, texts[i], 16, 70, 292, 58); doors[i].Text = go[i]; doors[i].Font = Look.Bold(9.5f); Put(c, doors[i], 16, 132, i == 1 ? 154 : i == 3 ? 132 : 94, 34);
+            }
+            doors[0].Click += (o, e) => Go(1); doors[1].Click += (o, e) => { if (sync == null) Go(2); else OpenPage(); }; doors[2].Click += (o, e) => Go(3); doors[3].Click += (o, e) => OpenArchive();
+
+            // 1. DS Viewer
+            var a = Page(1, 66, 232); Put(a, new Label { Text = "DS Viewer folder" }, 20, 18, 300, 22); Field(a, folder, 20, 42, 616); mode.ForeColor = Look.Soft; Put(a, mode, 20, 92, 616, 62); import.Text = "Copy and switch over"; import.Primary = true; Put(a, import, 20, 174, 172, 38); copyOnly.Text = "Copy only"; Put(a, copyOnly, 202, 174, 94, 38); useSync.Text = "Switch only"; Put(a, useSync, 306, 174, 104, 38); useOwn.Text = "Back to its own database"; Put(a, useOwn, 420, 174, 190, 38);
+            var s = Page(1, 314, 122); startup.Text = "Start with Windows"; Put(s, startup, 20, 14, 600, 26); Put(s, new Label { Text = "Needed: DS Viewer cannot open without this program.", ForeColor = Look.Soft }, 38, 40, 590, 22); always.Text = "Refresh DS Viewer by itself even while a study is open"; Put(s, always, 20, 76, 600, 26);
+            // 2. Umbrel
+            var b = Page(2, 66, 198); Put(b, new Label { Text = "Address" }, 20, 18, 220, 22); Field(b, address, 20, 42, 240); Put(b, new Label { Text = "for example 192.168.1.20", ForeColor = Look.Soft }, 274, 49, 300, 22); Put(b, new Label { Text = "Code" }, 20, 88, 220, 22); Field(b, code, 20, 112, 500); code.UseSystemPasswordChar = true; link.Text = "Link"; link.Primary = true; Put(b, link, 534, 111, 102, 38); Put(b, new Label { Text = "Make a code in DICOM Server on the Umbrel, under PC Sync.", ForeColor = Look.Soft }, 20, 160, 616, 22);
+            var w = Page(2, 280, 122); Put(w, new Label { Text = "PC Sync page", Font = Look.Bold(11f) }, 20, 14, 400, 26); Put(w, decide, 20, 42, 616, 22); decide.ForeColor = Look.Soft; page.Text = "Open PC Sync page"; Put(w, page, 20, 70, 160, 38);
+            // 3. storage
+            var d = Page(3, 66, 212); space.ForeColor = Look.Soft; Put(d, space, 20, 18, 616, 126); move.Text = "Move database..."; Put(d, move, 20, 156, 142, 38); far.Text = "Backup place..."; Put(d, far, 172, 156, 134, 38); restore.Text = "Restore..."; Put(d, restore, 316, 156, 96, 38); dropOld.Text = "Delete the old copy"; Put(d, dropOld, 476, 156, 160, 38); dropOld.Visible = false;
+            Put(Page(3, 294, 98), new Label { Text = "Move puts everything on another drive. Backup place keeps a second copy on another drive or network folder. Restore fills an empty PC from such a backup.", ForeColor = Look.Soft }, 20, 18, 616, 66);
+            // 4. archive
+            var r = Page(4, 66, 220); archived.Font = Look.Bold(13f); Put(r, archived, 19, 16, 616, 30); Put(r, new Label { Text = "Patients without activity for 10 years or more can be moved to a file on a USB drive. They leave DS Viewer and free the space. Patients can be brought back from the file at any time.", ForeColor = Look.Soft }, 20, 52, 616, 66); Put(r, new Label { Text = "The file is not encrypted. Lock the drive away and keep a second copy.", ForeColor = Look.Soft }, 20, 122, 616, 24); archive.Text = "Open the archive..."; archive.Primary = true; Put(r, archive, 20, 162, 160, 38);
+            // 5. activity
+            var l = Page(5, 66, 446); logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical; logBox.BackColor = Color.White; logBox.BorderStyle = BorderStyle.None; Put(l, logBox, 14, 14, 634, 418);
+
+            var m = new ContextMenuStrip(); m.Items.Add("Open", null, (o, e) => Open()); m.Items.Add("Refresh DS Viewer now", null, (o, e) => RefreshNow()); m.Items.Add("-"); m.Items.Add("Quit (DS Viewer will stop working)", null, (o, e) => { if (working != null) { Open(); return; } quitting = true; Close(); });
+            tray.ContextMenuStrip = m; tray.Text = AppName; tray.Visible = true; Look.Fit(this); Go(0);
+        }
+        Card Page(int n, int y, int h) { var c = new Card(); Put(pages[n], c, 26, y, 656, h); return c; }
+        void Go(int n)
+        {
+            for (int i = 0; i < 6; i++) { pages[i].Visible = i == n; menu[i].Picked = i == n; }
+            if (n == 5) try { var all = File.ReadAllLines(logFile); int k = Math.Max(0, all.Length - 400); logBox.Text = string.Join("\r\n", all, k, all.Length - k) + "\r\n"; logBox.Select(logBox.TextLength, 0); logBox.ScrollToCaret(); } catch (IOException) { }
+        }
+        void OpenArchive() { using (var f = new ArchiveForm(st, sync, ArchivePlace, Log)) f.ShowDialog(this); Tick(); }
+        // the colour of the bar at the top follows the state
+        void Mood(Color c)
+        {
+            Color back, ink, dot; string i; if (c == Color.SeaGreen) { back = Look.C(0xDFF0EA); ink = Look.C(0x12382C); dot = Look.C(0x1B7A57); i = Look.Check; } else if (c == Color.DodgerBlue) { back = Look.C(0xE0ECF8); ink = Look.C(0x14344F); dot = Look.C(0x256AA8); i = Look.Arrows; } else if (c == Color.DarkOrange) { back = Look.C(0xFBECD9); ink = Look.C(0x4F2F07); dot = Look.C(0xAD5D0C); i = Look.Alert; } else { back = Look.C(0xE6ECEE); ink = Look.Ink; dot = Look.Soft; i = Look.Screen; }
+            if (hero.BackColor == back && sign.Icon == i) return; hero.BackColor = back; big.ForeColor = counts.ForeColor = ink; sign.Fill = dot; sign.Icon = i; hero.Invalidate(true);
+        }
+        // an input with a soft round border
+        static void Field(Control p, TextBox b, int x, int y, int w) { var c = new Card { Corner = 7, Edge = Look.Edge, Cursor = Cursors.IBeam }; Put(p, c, x, y, w, 36); b.BorderStyle = BorderStyle.None; b.ForeColor = Look.Ink; Put(c, b, 11, 9, w - 22, 20); c.Click += (o, e) => b.Focus(); b.Enter += (o, e) => { c.Edge = Look.Main; c.Invalidate(); }; b.Leave += (o, e) => { c.Edge = Look.Edge; c.Invalidate(); }; }
+        // texts start a little to the right of their box, so labels are moved to line up with buttons
+        static void Put(Control p, Control c, int x, int y, int w, int h) { if (c is Label && x > 2) x -= 3; c.SetBounds(x, y, w, h); p.Controls.Add(c); }
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+        static Icon Dot(Color c) { using (var b = new Bitmap(32, 32)) { using (var g = Graphics.FromImage(b)) { g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; using (var w = new SolidBrush(Color.White)) g.FillEllipse(w, 1, 1, 30, 30); using (var s = new SolidBrush(c)) g.FillEllipse(s, 4, 4, 24, 24); } var h = b.GetHicon(); try { using (var i = Icon.FromHandle(h)) return (Icon)i.Clone(); } finally { DestroyIcon(h); } } }
+
+        void Wire()
+        {
+            import.Click += (o, e) => Import(true); copyOnly.Click += (o, e) => Import(false); move.Click += (o, e) => MoveData(); dropOld.Click += (o, e) => DropOld(); far.Click += (o, e) => ChooseBackup(); restore.Click += (o, e) => RestoreData(); archive.Click += (o, e) => OpenArchive(); page.Click += (o, e) => OpenPage(); useSync.Click += (o, e) => Switch(true); useOwn.Click += (o, e) => Switch(false); link.Click += (o, e) => LinkNow(); refresh.Click += (o, e) => RefreshNow();
+            startup.CheckedChanged += (o, e) => Guarded(() => SetStartup(startup.Checked)); always.CheckedChanged += (o, e) => st.Meta("always", always.Checked ? "1" : "0");
+            tray.DoubleClick += (o, e) => Open(); tray.BalloonTipClicked += (o, e) => { if (pendingRefresh) RefreshNow(); else Open(); }; timer.Tick += (o, e) => Tick(); timer.Start();
+            FormClosing += (o, e) => { if (!quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; } tray.Visible = false; if (!stopped) { timer.Stop(); if (sync != null) sync.Stop(); srv.Stop(); care.Stop(); } Log("Stopped"); };
+        }
+        void Open() { opening = true; Show(); WindowState = FormWindowState.Normal; opening = false; Activate(); Tick(); }
+        // the minimize button puts the window next to the clock, unless a question or another window of this program is open
+        bool opening; [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+        protected override void OnResize(EventArgs e) { base.OnResize(e); if (!opening && Visible && WindowState == FormWindowState.Minimized && IsWindowEnabled(Handle)) Hide(); }
+        void Guarded(Action a) { try { a(); } catch (Exception e) { Log(e.Message); MessageBox.Show(this, e.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); } }
+        void Log(string t)
+        {
+            string l = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss  ") + t; lock (gate) { try { if (File.Exists(logFile) && new FileInfo(logFile).Length > 2000000) { File.Delete(logFile + ".old"); File.Move(logFile, logFile + ".old"); } File.AppendAllText(logFile, l + "\r\n"); } catch (IOException) { } }
+            if (logBox.IsHandleCreated) try { logBox.BeginInvoke((Action)(() => { if (logBox.TextLength > 40000) logBox.Clear(); logBox.AppendText(l + "\r\n"); })); } catch (InvalidOperationException) { }
+        }
+
+        // ---- 1. DS Viewer
+        static bool ViewerRunning() { bool r = false; foreach (var n in new[] { "DS Viewer", "DSViewerImage" }) foreach (var p in Process.GetProcessesByName(n)) { r = true; p.Dispose(); } return r; }
+        // Copies DS Viewer's own database, compares everything with the original, and (if asked) switches DS Viewer over only when all of it is right.
+        void Import(bool thenSwitch)
+        {
+            string f = folder.Text.Trim(), db = Path.Combine(f, "Data\\HData.db"), stop = null; long need = 0, t;
+            try { if (!File.Exists(db)) stop = "No DS Viewer database was found in that folder."; else if (ViewerRunning()) stop = "Close DS Viewer first."; else { if (st.Count("Image") == 0) need = Care.SizeOf(Path.Combine(f, "Images")) + (1L << 30); long free = Care.FreeOn(root, out t); if (free < need) stop = "Not enough space on this drive: " + Care.Size(need) + " is needed, " + Care.Size(free) + " is free. Use \"Move database\" first."; } } catch (Exception e) { stop = e.Message; }
+            if (stop != null) { Guarded(() => { throw new IOException(stop); }); return; }
+            if (thenSwitch) st.Meta("dsv", f); working = "Copying patients and images..."; Log(working); Tick();
+            new Thread(() =>
+            {
+                Store.ImportReport r = null; string err = null;
+                try { for (int round = 0; ; round++) { string before = Print(db); r = st.ImportChecked(f, (i, all) => { working = "Copying and checking image " + i + " of " + all + "..."; }); if (Print(db) == before) break; if (round == 2) throw new IOException("The old database keeps changing. Close DS Viewer and try again."); } st.Backup(true); care.Measure(); }
+                catch (Exception e) { err = e.Message; }
+                BeginInvoke((Action)(() => Imported(r, err, thenSwitch)));
+            }) { IsBackground = true }.Start();
+        }
+        static string Print(string db) { string s = ""; foreach (var x in new[] { "", "-wal", "-journal" }) { var i = new FileInfo(db + x); s += i.Exists ? i.Length + "." + i.LastWriteTimeUtc.Ticks + "|" : "|"; } return s; }
+        void Imported(Store.ImportReport r, string err, bool thenSwitch)
+        {
+            working = null; Tick(); if (err != null) { Guarded(() => { throw new IOException("Copying stopped: " + err + " Nothing was switched. It is safe to try again."); }); return; }
+            string sum = r.Patients + " patients, " + r.Studies + " studies and " + r.Images + " images checked, " + r.NewImages + " newly copied"; Log(sum + ". The originals were not changed.");
+            if (!r.Complete) { MessageBox.Show(this, r.Wrong.Count + " item(s) could not be copied correctly, so DS Viewer was not switched. It keeps using its own database.\n\n" + string.Join("\n", r.Wrong.GetRange(0, Math.Min(5, r.Wrong.Count))) + "\n\nThe log below lists them all.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            string note = (r.Missing.Count > 0 ? r.Missing.Count + " image(s) have no file in the old database, so they could not be copied.\n" : "") + (r.Suspect.Count > 0 ? r.Suspect.Count + " picture(s) were probably already damaged in the old database. They were copied as they are.\n" : "");
+            if (!thenSwitch) { MessageBox.Show(this, sum + ".\n\n" + note + "DS Viewer was not switched.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (note != "" && MessageBox.Show(this, sum + ".\n\n" + note + "\nThe log lists them. Everything else is correct. Switch DS Viewer over now?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (Switch(true)) MessageBox.Show(this, sum + ".\n\nDS Viewer now uses the synced database. You can open it.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        // on = use the synced database. Returns whether DS Viewer's settings now say so.
+        bool Switch(bool on)
+        {
+            bool done = false; Guarded(() =>
+            {
+                string f = IniFile; if (!File.Exists(f)) throw new IOException("DS Viewer's settings were not found in that folder."); if (ViewerRunning()) throw new InvalidOperationException("Close DS Viewer first.");
+                if (!on && MessageBox.Show(this, "DS Viewer will show its own old database again. Patients and X-rays added since you switched to sync are NOT in it. They stay safe here and on the Umbrel.\n\nSwitch back?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (!File.Exists(f + ".before-sync")) File.Copy(f, f + ".before-sync"); st.Meta("dsv", folder.Text.Trim());
+                if (on) { Ini.Set(f, "Database", "ServerbyIP", "1"); Ini.Set(f, "Database", "ServerIP", "127.0.0.1"); Ini.Set(f, "Database", "ServerPort", port.ToString()); }
+                Ini.Set(f, "Database", "Remote", on ? "1" : "0"); if (on && !startup.Checked) startup.Checked = true; if (Ini.Get(f, "Database", "Remote") != (on ? "1" : "0")) throw new IOException("DS Viewer's settings could not be changed."); Log(on ? "DS Viewer now uses the synced database" : "DS Viewer uses its own database again"); done = true;
+            }); Tick(); return done;
+        }
+        static string Shortcut() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), AppName + ".lnk"); }
+        void SetStartup(bool on)
+        {
+            string l = Shortcut(); if (!on) { if (File.Exists(l)) File.Delete(l); return; } if (File.Exists(l)) return;
+            dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); dynamic s = sh.CreateShortcut(l); s.TargetPath = Application.ExecutablePath; s.Arguments = "--tray"; s.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory; s.Save();
+        }
+
+        // ---- 2. Umbrel. The code is kept encrypted for this Windows user.
+        void LinkNow() { Guarded(() => { var h = HubLink.Parse(address.Text, code.Text); st.Meta("address", address.Text.Trim()); st.Meta("code", Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(h.Key + "." + h.Fingerprint), null, DataProtectionScope.CurrentUser))); code.Clear(); Log("Linking..."); Connect(); }); }
+        void Connect()
+        {
+            if (sync != null) { sync.Stop(); sync = null; } string a = st.Meta("address"), c = st.Meta("code"); if (a == null || c == null) return;
+            try { sync = new SyncClient(st, HubLink.Parse(a, Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(c), null, DataProtectionScope.CurrentUser))), Log); }
+            catch (CryptographicException) { Log("The saved code belongs to another Windows user. Link this PC again."); return; }
+            sync.Status = care.Status; sync.MayRelease = care.Far.Holds; sync.Changed += u => { try { BeginInvoke((Action)(() => News(u))); } catch (InvalidOperationException) { } }; sync.Start();
+        }
+
+        // ---- refreshing
+        void News(HashSet<string> uids)
+        {
+            pendingRefresh = true; if (srv.OpenStudy == 0 || told) return; var p = st.Row("patient", srv.OpenPatient); if (p == null || !uids.Contains((string)p["Uid"]) || Refresher.Look(srv) == Refresher.State.NotRunning || always.Checked) return;
+            told = true; tray.ShowBalloonTip(15000, "New on another PC", "The patient you have open was changed. Click here to refresh DS Viewer.", ToolTipIcon.Info);
+        }
+        void RefreshNow() { if (Refresher.Refresh(srv)) { pendingRefresh = told = false; Log("DS Viewer refreshed"); } else tray.ShowBalloonTip(5000, AppName, Refresher.Look(srv) == Refresher.State.NotRunning ? "DS Viewer is not open." : "DS Viewer is busy. Finish what is open there and try again.", ToolTipIcon.Info); }
+        void Tick()
+        {
+            if (pendingRefresh) { var s = Refresher.Look(srv); if (s == Refresher.State.NotRunning) { pendingRefresh = told = false; } else if (always.Checked ? s == Refresher.State.Free : Refresher.MayRefreshAlone(srv)) { if (Refresher.Refresh(srv)) { pendingRefresh = told = false; Log("DS Viewer refreshed"); } } }
+            long wait = st.Pending; int miss = sync == null ? 0 : sync.MissingCount; Color c; string t; if (sync != null && sync.Online && wait > 0) wait = Math.Max(1, wait - sync.Handed);
+            // progress: how much is left of the most there was since this round of sending or fetching began
+            int ph = wait > 0 ? 1 : miss > 0 ? 2 : 0; long left = ph == 1 ? wait : miss; if (ph != phase || left > goal) { goal = left; phase = ph; }
+            bool moving = sync != null && sync.Online && ph > 0; going.Part = moving ? (double)(goal - left) / goal : 0; going.Visible = moving; string pct = moving ? (int)(100 * (goal - left) / goal) + " %" : "";
+            if (sync == null) { c = Color.Gray; t = "Working on this PC only"; }
+            else if (sync.Online) { c = wait + miss > 0 || !sync.Caught ? Color.DodgerBlue : Color.SeaGreen; t = wait > 0 ? "Sending " + wait + " change(s)" : miss > 0 ? "Fetching " + miss + " image(s)" : sync.Caught ? "Everything is in step" : "Checking for changes"; }
+            else { c = Color.DarkOrange; t = wait > 0 ? "Offline. " + wait + " change(s) saved here" : "Offline. You can keep working"; }
+            if (big.Text != t) { big.Text = t; var old = tray.Icon; tray.Icon = Dot(c); old.Dispose(); string tip = AppName + ": " + t + (moving ? ", " + pct : ""); tray.Text = tip.Length > 63 ? tip.Substring(0, 60) + "..." : tip; } Mood(c);
+            long high = st.HighestId; counts.Text = high > 60000 ? "DS Viewer is close to its limit of 65 535 records!" : moving ? (goal - left) + " of " + goal + " done (" + pct + ")" : st.Count("Patient") + " patients, " + st.Count("Image") + " images on this PC";
+            if (care.Total > 0 && care.Free < Care.Low && (DateTime.Now - lowTold).TotalHours > 12) { lowTold = DateTime.Now; Log("Low space: " + Care.Size(care.Free) + " free"); tray.ShowBalloonTip(20000, "This PC is running out of space", "Only " + Care.Size(care.Free) + " is free on drive " + Path.GetPathRoot(root) + " New X-rays may soon not be saved. Click here to move the database.", ToolTipIcon.Warning); }
+            if (!Visible && big.Tag != null) return; big.Tag = this; bool on = File.Exists(IniFile) && Ini.Get(IniFile, "Database", "Remote") == "1" && Ini.Get(IniFile, "Database", "ServerIP") == "127.0.0.1" && Ini.Get(IniFile, "Database", "ServerPort") == port.ToString();
+            mode.Text = on ? "DS Viewer uses the synced database." : "DS Viewer still uses its own database. \"Copy and switch over\" copies everything, checks it, and only then switches."; busy.Text = working ?? ""; var w = System.Text.RegularExpressions.Regex.Match(busy.Text, @" (\d+) of (\d+)"); job.Visible = w.Success; if (w.Success) job.Part = double.Parse(w.Groups[1].Value) / Math.Max(1, double.Parse(w.Groups[2].Value));
+            bool idle = working == null; import.Enabled = useSync.Enabled = idle && !on; copyOnly.Enabled = move.Enabled = link.Enabled = dropOld.Enabled = idle; useOwn.Enabled = idle && on; dropOld.Visible = Mover.HasOld(st); far.Enabled = archive.Enabled = idle; restore.Enabled = idle && st.Count("Patient") == 0;
+            int bad = st.DamagedCount; string last = st.LastBackup; space.Text = care.Total == 0 ? "Measuring..." : "Database and images: " + Care.Size(care.Used) + ".  Free on " + Path.GetPathRoot(root) + " " + Care.Size(care.Free) + " of " + Care.Size(care.Total) + (care.Free < Care.Low ? "  LOW" : "") + "\r\n" + (care.BackupProblem != "" ? "Database backup failed: " + care.BackupProblem : last == "" ? "No database backup yet." : "Last database backup: " + Day(last) + ".") + "\r\n" + FarText() + "\r\n" + (bad > 0 ? bad + " damaged file(s) waiting for a good copy." : ""); space.ForeColor = care.Total > 0 && care.Free < Care.Low || bad > 0 || care.BackupProblem != "" || care.Far.Problem != "" ? Look.Warn : Look.Soft;
+            page.Enabled = sync != null; decide.Text = sync == null ? "Available once this PC is linked." : sync.Decisions > 0 ? sync.Decisions + " item(s) need your decision on the PC Sync page." : "Conflicts, merging and deleted items are on the PC Sync page."; decide.ForeColor = sync != null && sync.Decisions > 0 ? Look.C(0x8A4A08) : Look.Soft;
+            long gone = st.ArchivedCount; archived.Text = gone == 0 ? "Nobody is archived" : gone + (gone == 1 ? " patient archived" : " patients archived");
+            tops[0].Text = on ? "Uses the synced database" : "Uses its own database"; texts[0].Text = on ? "Keeps working when the Umbrel is offline." : "Not synced yet. Choose Change to copy everything and switch over."; doors[0].Enabled = true;
+            tops[1].Text = sync == null ? "Not linked" : sync.Online ? "Connected" : "Offline"; texts[1].Text = sync == null ? "Link this PC to sync with the others." : sync.Decisions > 0 ? sync.Decisions + (sync.Decisions == 1 ? " item needs" : " items need") + " your decision." : sync.Online ? "Nothing needs your decision." : sync.Problem; doors[1].Text = sync == null ? "Link this PC" : "Open PC Sync page"; texts[1].ForeColor = decide.ForeColor;
+            tops[2].Text = care.Total == 0 ? "Measuring..." : Care.Size(care.Free) + " free"; texts[2].Text = care.BackupProblem != "" ? "Database backup failed: " + care.BackupProblem : bad > 0 ? bad + " damaged file(s) waiting for a good copy." : FarText(); texts[2].ForeColor = space.ForeColor; tops[3].Text = archived.Text; texts[3].Text = "For patients inactive for 10 years or more."; doors[3].Enabled = idle;
+        }
+        string FarText() { string f = Outside.Folder(root); if (f == null) return "No second backup place chosen."; if (care.Far.Problem != "") return "Second backup: " + care.Far.Problem + "."; string w = Outside.WithImages(root) ? " with images" : ", records only"; return care.Far.Left > 0 ? "Second backup: " + care.Far.Left + " image(s) to go." : care.Far.Done == DateTime.MinValue ? "Second backup is being made." : "Second backup on " + Path.GetPathRoot(f) + w + ": up to date."; }
+        void ChooseBackup()
+        {
+            bool images = Outside.Folder(root) == null || Outside.WithImages(root); string cur = Outside.Folder(root); string now = cur == null ? "" : cur.EndsWith(Path.Combine("DS Viewer Sync Backup", Environment.MachineName)) ? Path.GetDirectoryName(Path.GetDirectoryName(cur)) : cur;
+            string d = AskFolder("Backup place", "Choose another drive or a network folder. The daily database copies always stay in the database folder too.", "Save", now, "", true, ref images); if (d == null) return;
+            if (d == "") { care.Far.Choose(null, false); Log("No second backup place any more. The backups already made were kept."); Tick(); return; }
+            Guarded(() =>
+            {
+                string p = Outside.Check(root, d); if (p != null) throw new IOException(p); long t; if (images && !d.StartsWith("\\\\")) { long need = Care.SizeOf(Path.Combine(root, "files")); if (Care.FreeOn(d, out t) < need + (1L << 30)) throw new IOException("Not enough space there: " + Care.Size(need + (1L << 30)) + " is needed."); }
+                if (string.Equals(Path.GetPathRoot(d), Path.GetPathRoot(root), StringComparison.OrdinalIgnoreCase) && MessageBox.Show(this, "This is the same drive as the database. If that drive fails, both are gone.\n\nUse it anyway?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                string f = d == now && cur != null ? cur : Outside.Inside(d); Directory.CreateDirectory(f); care.Far.Choose(f, images); care.Soon(); Log("Second backup place: " + f + (images ? ", with images" : ", records only"));
+            }); Tick();
+        }
+        void RestoreData()
+        {
+            if (ViewerRunning()) { Guarded(() => { throw new InvalidOperationException("Close DS Viewer first."); }); return; } bool x = false; string d = AskFolder("Restore from a backup", "Choose the drive or folder that holds the backup. This is only possible while this PC has no patients yet.", "Restore", "", "", false, ref x); if (string.IsNullOrEmpty(d)) return;
+            timer.Stop(); if (sync != null) sync.Stop(); srv.Stop(); care.Stop(); st.Dispose(); string m; try { m = "Restored from " + Outside.Restore(root, d) + ". The images follow by themselves. Link this PC to the Umbrel again if it asks for it."; } catch (Exception e) { m = "Not restored: " + e.Message; } Log(m); MessageBox.Show(this, m, AppName); Again(); quitting = stopped = true; Close();
+        }
+        bool stopped;
+        static string Day(string s) { DateTime d; return DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d) ? d.ToString("dd/MM/yyyy HH:mm") : s; }
+        // the manager page of the Umbrel app, which asks for the Umbrel login
+        void OpenPage() { Guarded(() => { var h = HubLink.Parse(st.Meta("address"), new string('0', 48) + "." + new string('0', 64)).Host; Process.Start("http://" + (h.Contains(":") ? "[" + h + "]" : h) + ":3947/#sync"); }); }
+
+        // ---- 3. storage
+        void MoveData()
+        {
+            if (ViewerRunning()) { Guarded(() => { throw new InvalidOperationException("Close DS Viewer first."); }); return; }
+            string dest = AskPlace(); if (dest == null) return; string p; try { p = Mover.Problem(st, dest); } catch (Exception e) { p = e.Message; } if (p != null) { Guarded(() => { throw new IOException(p); }); return; }
+            Log("Moving the database to " + dest); working = "Copying the database..."; Tick();
+            new Thread(() =>
+            {
+                string err = null; try { int n = 0; Mover.CopyFiles(st, dest, (i, all) => { if (++n % 20 == 0) working = "Copying and checking file " + i + " of " + all + "..."; }); } catch (Exception e) { err = e.Message; }
+                BeginInvoke((Action)(() =>
+                {
+                    if (err == null && ViewerRunning()) err = "DS Viewer was opened meanwhile. Close it and start the move again; what was copied is used again."; if (err != null) { working = null; Tick(); Guarded(() => { throw new IOException("The database was not moved. " + err); }); return; }
+                    timer.Stop(); if (sync != null) sync.Stop(); srv.Stop(); care.Stop();
+                    try { Mover.Finish(st, dest, home); Log("The database now lives in " + dest + ". The old copy was kept."); } catch (Exception e) { Log("The database was not moved. " + e.Message); MessageBox.Show(this, "The database was not moved and nothing was lost.\n\n" + e.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    Again(); working = null; quitting = true; Close();
+                }));
+            }) { IsBackground = true }.Start();
+        }
+        // starts this program again once this one has closed
+        static void Again() { string a = ""; foreach (var x in Args) if (x != "--tray") a += " \"" + x + "\""; Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1 >nul & start \"\" \"" + Application.ExecutablePath + "\"" + a) { CreateNoWindow = true, UseShellExecute = false }); }
+        public static string[] Args = new string[0];
+        string ArchivePlace() { bool x = false; return AskFolder("Archive to a drive", "Choose the USB drive or folder for the archive file. It is kept there under a name with today's date.", "Continue", "", "", false, ref x); }
+        string AskPlace() { bool x = false; return AskFolder("Move database", "Choose a drive. It needs " + Care.Size(Care.SizeOf(root) + (1L << 30)) + " free. Everything is copied and checked first, and the old copy stays until you delete it.", "Move", "", AppName + " Data", false, ref x) ; }
+        // null = cancelled, "" = none wanted (backup place only)
+        string AskFolder(string title, string text, string ok, string now, string sub, bool backup, ref bool images)
+        {
+            using (var f = new Form { Text = title, Font = Font, ClientSize = new Size(500, backup ? 264 : 236), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = Color.White })
+            {
+                var box = new TextBox { Text = now }; var list = new ListBox(); var pick = new FlatBtn { Text = "Browse..." }; var go = new FlatBtn { Text = ok, DialogResult = DialogResult.OK }; var no = new FlatBtn { Text = "Cancel", DialogResult = DialogResult.Cancel }; var none = new FlatBtn { Text = "No second backup", DialogResult = DialogResult.Ignore }; var with = new CheckBox { Text = "Also back up all images (recommended)", Checked = images }; var paths = new List<string>(); f.ForeColor = Look.Ink; go.Primary = true;
+                foreach (var d in DriveInfo.GetDrives()) try { if (d.IsReady && (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable || d.DriveType == DriveType.Network && ok != "Move")) { paths.Add(sub == "" ? d.Name : d.Name + sub); list.Items.Add(d.Name + "  " + d.VolumeLabel + "   " + Care.Size(d.AvailableFreeSpace) + " free of " + Care.Size(d.TotalSize) + (d.DriveType == DriveType.Removable && ok == "Move" ? "   (can be unplugged: not advised)" : "")); } } catch (IOException) { }
+                int y = backup ? 220 : 192; Put(f, new Label { Text = text }, 14, 10, 472, 42); Put(f, list, 14, 56, 472, 78); Put(f, box, 14, 146, 366, 26); Put(f, pick, 388, 144, 98, 30); if (backup) { Put(f, with, 14, 182, 400, 26); if (now != "") Put(f, none, 14, y, 150, 32); } Put(f, go, 292, y, 94, 32); Put(f, no, 392, y, 94, 32); f.AcceptButton = go; f.CancelButton = no;
+                list.SelectedIndexChanged += (o, e) => { if (list.SelectedIndex >= 0) box.Text = paths[list.SelectedIndex]; }; pick.Click += (o, e) => { using (var b = new FolderBrowserDialog()) if (b.ShowDialog(f) == DialogResult.OK) box.Text = sub == "" ? b.SelectedPath : Path.Combine(b.SelectedPath, sub); };
+                Look.Fit(f); var r = f.ShowDialog(this); images = with.Checked; return r == DialogResult.Ignore ? "" : r == DialogResult.OK && box.Text.Trim() != "" ? box.Text.Trim() : null;
+            }
+        }
+        void DropOld()
+        {
+            string o = st.Meta("old"); if (MessageBox.Show(this, "Delete the old copy in\n" + o + "\n\nEvery file at the new place is checked first. This cannot be undone.", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            working = "Checking the files before deleting the old copy..."; Tick(); new Thread(() => { string err = null; try { Mover.DeleteOld(st); Log("The old copy was deleted"); } catch (Exception e) { err = e.Message; } BeginInvoke((Action)(() => { working = null; Tick(); if (err != null) Guarded(() => { throw new IOException(err); }); })); }) { IsBackground = true }.Start();
+        }
+        protected override void Dispose(bool d) { if (d) { tray.Dispose(); timer.Dispose(); } base.Dispose(d); }
+
+        [STAThread]
+        static void Main(string[] a)
+        {
+            Args = a; string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DS Viewer Sync"), dsv = null; int port = 7781; bool quiet = false;
+            for (int i = 0; i < a.Length; i++) { if (a[i] == "--tray") quiet = true; else if (i + 1 < a.Length && a[i] == "--data") data = a[++i]; else if (i + 1 < a.Length && a[i] == "--port") port = int.Parse(a[++i]); else if (i + 1 < a.Length && a[i] == "--dsv") dsv = a[++i]; }
+            Look.SetProcessDPIAware(); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); bool first; using (new Mutex(true, "DSViewerSync-" + port, out first))
+            {
+                if (!first) { MessageBox.Show(AppName + " is already running. Look for its round icon next to the clock.", AppName); return; }
+                // after an unexpected error the program starts again by itself, because DS Viewer depends on it
+                string again = string.Join(" ", Array.ConvertAll(a, x => "\"" + x + "\"")) + (quiet ? "" : " --tray"); AppDomain.CurrentDomain.UnhandledException += (o, e) => { try { File.AppendAllText(Path.Combine(data, "log.txt"), DateTime.Now + "  Restarting after: " + e.ExceptionObject + "\r\n"); if ((DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds > 60) Process.Start(new ProcessStartInfo("cmd.exe", "/c timeout /t 3 /nobreak >nul & start \"\" \"" + Application.ExecutablePath + "\" " + again) { CreateNoWindow = true, UseShellExecute = false }); } catch (Exception) { } Environment.Exit(1); };
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                // a moved database on a drive that is not there (yet): wait, ask, but never start with an empty one
+                for (int i = 0; i < 20 && quiet && DataPlace.Lost(data); i++) Thread.Sleep(3000);
+                while (DataPlace.Lost(data)) if (MessageBox.Show("The database was not found in\n" + DataPlace.Resolve(data) + "\n\nConnect or switch on that drive and choose Retry. DS Viewer cannot open until then.", AppName, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return;
+                TrayForm f; try { f = new TrayForm(data, port, dsv); } catch (System.Net.Sockets.SocketException) { MessageBox.Show("Port " + port + " is already used by another program (perhaps runyes-Server). Close that program and start " + AppName + " again.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; } catch (Exception e) { MessageBox.Show("Cannot start: " + e.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+                using (f) using (var q = new EventWaitHandle(false, EventResetMode.AutoReset, "DSViewerSync-quit-" + port)) { var h = f.Handle; var ff = f; var qq = q;
+                    // the installer asks this way before it replaces or removes the program; work in progress is finished first
+                    new Thread(() => { try { while (true) { qq.WaitOne(); bool ok = false; ff.Invoke((Action)(() => { if (ff.working == null && ff.OwnedForms.Length == 0) { ff.quitting = ok = true; ff.Close(); } })); if (ok) return; } } catch (ObjectDisposedException) { } catch (InvalidOperationException) { } }) { IsBackground = true }.Start(); if (!quiet) f.Show(); Application.Run(); }
+            }
+        }
+        protected override void OnFormClosed(FormClosedEventArgs e) { base.OnFormClosed(e); Application.ExitThread(); }
+    }
+}
