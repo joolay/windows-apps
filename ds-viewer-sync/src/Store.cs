@@ -199,6 +199,12 @@ namespace DsvCompanion
         // DS Viewer opens number 65537 as number 1, which is another patient. Records above the limit are therefore never shown to it.
         public const int MaxId = 65535;
         public long HighestId { get { lock (Gate) return Math.Max(Convert.ToInt64(Db.One("SELECT COALESCE(MAX(PatientID),0) FROM Patient")), Convert.ToInt64(Db.One("SELECT COALESCE(MAX(StudyID),0) FROM Study"))); } }
+        public long HighestPatient { get { lock (Gate) return Convert.ToInt64(Db.One("SELECT COALESCE(MAX(PatientID),0) FROM Patient")); } }
+        // is there a patient among these records that was not here before? knownTo: the highest number seen until now
+        public bool NewPatients(ICollection<string> uids, ref long knownTo)
+        {
+            lock (Gate) { var r = Db.Run("SELECT Uid FROM Patient WHERE PatientID>? AND Deleted=0 AND COALESCE(Archived,0)=0", knownTo); knownTo = HighestPatient; foreach (var x in r) if (uids.Contains((string)x["Uid"])) return true; return false; }
+        }
         public void StartNumbersAt(long n) { lock (Gate) foreach (var t in new[] { "Patient", "Study" }) { Db.Run("DELETE FROM sqlite_sequence WHERE name=?", t); Db.Run("INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)", t, n - 1); } }   // tests only
         public string Meta(string k) { lock (Gate) return Db.One("SELECT Value FROM Meta WHERE Key=?", k) as string; }
         public void Meta(string k, string v) { lock (Gate) Db.Run("INSERT OR REPLACE INTO Meta(Key,Value) VALUES(?,?)", k, v); }

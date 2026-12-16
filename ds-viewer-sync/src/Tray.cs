@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("DS Viewer Sync")]
 [assembly: System.Reflection.AssemblyProduct("DS Viewer Sync")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
 
 namespace DsvCompanion
 {
@@ -28,7 +28,7 @@ namespace DsvCompanion
     {
         const string AppName = "DS Viewer Sync";
         readonly Store st; readonly DsServer srv; readonly Care care; readonly string home; string working; DateTime lowTold = DateTime.MinValue; SyncClient sync; readonly NotifyIcon tray = new NotifyIcon(); readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1500 };
-        readonly string root, logFile; readonly int port; bool quitting, pendingRefresh; bool told; readonly object gate = new object();
+        readonly string root, logFile; readonly int port; bool quitting, pendingRefresh, newcomer; long knownTo; DateTime refreshedAt = DateTime.MinValue; bool told, held; readonly object gate = new object();
         readonly TextBox folder = new TextBox(), address = new TextBox(), code = new TextBox(), logBox = new TextBox();
         readonly Label big = new Label(), counts = new Label(), mode = new Label(); readonly FlatBtn import = new FlatBtn(), useSync = new FlatBtn(), useOwn = new FlatBtn(), link = new FlatBtn(), refresh = new FlatBtn(); readonly CheckBox startup = new CheckBox(), always = new CheckBox();
         readonly FlatBtn copyOnly = new FlatBtn(), page = new FlatBtn(), far = new FlatBtn(), restore = new FlatBtn(), archive = new FlatBtn(), test = new FlatBtn(), relink = new FlatBtn(), keep = new FlatBtn(), upNow = new FlatBtn(), upLook = new FlatBtn(), upBack = new FlatBtn(); readonly Label space = new Label(), decide = new Label();
@@ -81,7 +81,7 @@ namespace DsvCompanion
             Put(pages[3], driveList, 26, 62, 680, 336); var d = Page(3, 408, 108); Put(d, new Label { Text = "Backups", Font = Look.Bold(10.5f) }, 20, 12, 200, 22); space.ForeColor = Look.Soft; space.AutoEllipsis = true; Put(d, space, 20, 36, 360, 64); far.Text = "Backup place..."; Put(d, far, 400, 35, 128, 38); restore.Text = "Restore..."; Put(d, restore, 538, 35, 98, 38);
             // 4. archive
             var r = Page(4, 66, 220); archived.Font = Look.Bold(13f); Put(r, archived, 19, 16, 616, 30); Put(r, new Label { Text = "Patients without activity for 10 years or more can be moved to a file on a USB drive. They leave DS Viewer and free the space. Patients can be brought back from the file at any time.", ForeColor = Look.Soft }, 20, 52, 616, 66); Put(r, new Label { Text = "The file is not encrypted. Lock the drive away and keep a second copy.", ForeColor = Look.Soft }, 20, 122, 616, 24); archive.Text = "Open the archive..."; archive.Primary = true; Put(r, archive, 20, 162, 160, 38);
-            var bl = Page(4, 300, 132); Put(bl, new Label { Text = "Patients without images", Font = Look.Bold(10.5f) }, 20, 14, 400, 24); Put(bl, new Label { Text = "Shows who has no X-ray or photo, so you can clear them from DS Viewer.", ForeColor = Look.Soft }, 20, 42, 616, 24); var blank = new FlatBtn { Text = "Show patients without images..." }; Put(bl, blank, 20, 76, 236, 38); blank.Click += (o, e) => { using (var w0 = new BlankForm(st, sync, Log)) w0.ShowDialog(this); Tick(); };
+            var bl = Page(4, 300, 132); Put(bl, new Label { Text = "Clean up", Font = Look.Bold(10.5f) }, 20, 14, 400, 24); Put(bl, new Label { Text = "Clear patients who have no X-ray or photo, and merge records of one person whose name was typed differently.", ForeColor = Look.Soft }, 20, 38, 616, 34); var blank = new FlatBtn { Text = "Patients without images..." }; Put(bl, blank, 20, 80, 210, 38); var twice = new FlatBtn { Text = "Possible duplicates..." }; Put(bl, twice, 242, 80, 190, 38); twice.Click += (o, e) => { if (sync == null) { MessageBox.Show(this, "Link this PC to the server first. The server compares the names.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information); return; } using (var w0 = new DoublesForm(st, sync, Log)) w0.ShowDialog(this); Tick(); }; blank.Click += (o, e) => { using (var w0 = new BlankForm(st, sync, Log)) w0.ShowDialog(this); Tick(); };
             // 5. activity
             var l = Page(5, 66, 446); logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical; logBox.BackColor = Color.White; logBox.BorderStyle = BorderStyle.None; Put(l, logBox, 14, 14, 634, 418);
 
@@ -260,19 +260,19 @@ namespace DsvCompanion
             if (sync != null) { sync.Stop(); sync = null; } string a = st.Meta("address"), c = st.Meta("code"); if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(c)) return;
             try { sync = new SyncClient(st, HubLink.Parse(a, Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(c), null, DataProtectionScope.CurrentUser))), Log); }
             catch (CryptographicException) { Log("The saved code belongs to another Windows user. Link this PC again."); return; }
-            sync.Status = care.Status; sync.MayRelease = care.Far.Holds; sync.Changed += u => { try { BeginInvoke((Action)(() => News(u))); } catch (InvalidOperationException) { } }; sync.Start();
+            sync.Status = care.Status; sync.MayRelease = care.Far.Holds; knownTo = st.HighestPatient; sync.Changed += u => { try { BeginInvoke((Action)(() => News(u))); } catch (InvalidOperationException) { } }; sync.Start();
         }
 
         // ---- refreshing
         void News(HashSet<string> uids)
         {
-            pendingRefresh = true; if (srv.OpenStudy == 0 || told) return; var p = st.Row("patient", srv.OpenPatient); if (p == null || !uids.Contains((string)p["Uid"]) || Refresher.Look(srv) == Refresher.State.NotRunning || always.Checked) return;
+            pendingRefresh = true; if (st.NewPatients(uids, ref knownTo)) newcomer = true; if (newcomer || srv.OpenStudy == 0 || told) return; var p = st.Row("patient", srv.OpenPatient); if (p == null || !uids.Contains((string)p["Uid"]) || Refresher.Look(srv) == Refresher.State.NotRunning || always.Checked) return;
             told = true; tray.ShowBalloonTip(15000, "New on another PC", "The patient you have open was changed. Click here to refresh DS Viewer.", ToolTipIcon.Info);
         }
-        void RefreshNow() { if (Refresher.Refresh(srv)) { pendingRefresh = told = false; Log("DS Viewer refreshed"); } else tray.ShowBalloonTip(5000, AppName, Refresher.Look(srv) == Refresher.State.NotRunning ? "DS Viewer is not open." : "DS Viewer is busy. Finish what is open there and try again.", ToolTipIcon.Info); }
+        void RefreshNow() { if (Refresher.Refresh(srv)) { pendingRefresh = told = newcomer = held = false; refreshedAt = DateTime.UtcNow; Log("DS Viewer refreshed"); } else tray.ShowBalloonTip(5000, AppName, Refresher.Look(srv) == Refresher.State.NotRunning ? "DS Viewer is not open." : "DS Viewer is busy. Finish what is open there and try again.", ToolTipIcon.Info); }
         void Tick()
         {
-            if (pendingRefresh) { var s = Refresher.Look(srv); if (s == Refresher.State.NotRunning) { pendingRefresh = told = false; } else if (always.Checked ? s == Refresher.State.Free : Refresher.MayRefreshAlone(srv)) { if (Refresher.Refresh(srv)) { pendingRefresh = told = false; Log("DS Viewer refreshed"); } } }
+            if (pendingRefresh) { var s = Refresher.Look(srv); if (s == Refresher.State.NotRunning) { pendingRefresh = told = newcomer = false; } else if (s == Refresher.State.Busy) { if (newcomer && !held) { held = true; Log("A new patient arrived; DS Viewer is refreshed when the work open there is done"); } } else if ((DateTime.UtcNow - refreshedAt).TotalSeconds > 15 && (always.Checked || Refresher.MayRefreshAlone(srv) || newcomer && Refresher.MayRefreshSoon(srv))) { if (Refresher.Refresh(srv)) { Log(newcomer ? "DS Viewer refreshed: a new patient arrived" : "DS Viewer refreshed"); pendingRefresh = told = newcomer = held = false; refreshedAt = DateTime.UtcNow; } } }
             long wait = st.Pending; int miss = sync == null ? 0 : sync.MissingCount; Color c; string t; if (sync != null && sync.Online && wait > 0) wait = Math.Max(1, wait - sync.Handed);
             // progress: how much is left of the most there was since this round of sending or fetching began
             int ph = wait > 0 ? 1 : miss > 0 ? 2 : 0; long left = ph == 1 ? wait : miss; if (ph != phase || left > goal) { goal = left; phase = ph; }

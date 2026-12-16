@@ -26,6 +26,8 @@ namespace DsvCompanion
         }
     }
 
+    public class DoublePatient { public string Uid, Label, Name, Number, Comment, Created, Latest; public int Studies, Images; public bool Archived; public readonly List<string> Pictures = new List<string>(); }
+    public class DoubleItem { public string Key, Reason; public int Score; public bool Group; public DoublePatient[] Two; }
     public class SyncClient
     {
         readonly Store st; readonly HubLink hub; readonly Action<string> log; readonly AutoResetEvent wake = new AutoResetEvent(false); volatile bool stop; HttpWebRequest waiting;
@@ -118,6 +120,24 @@ namespace DsvCompanion
         {
             return Ask(() => { var l = new List<ArchivePatient>(); foreach (Dictionary<string, object> x in (System.Collections.ArrayList)Read(Request("GET", "/sync/quiet?years=" + years, 120000))["items"]) l.Add(new ArchivePatient { Uid = (string)x["uid"], Label = (string)x["label"], Last = (string)x["last"], Images = Convert.ToInt32(x["images"]), Size = Convert.ToInt64(x["size"]), Hidden = (bool)x["hidden"] }); return l; });
         }
+        // ---- for the Possible duplicates window
+        Dictionary<string, object> Post(string path, Dictionary<string, object> d) { var b = Encoding.UTF8.GetBytes(J.Serialize(d)); var r = Request("POST", path, 120000); r.ContentType = "application/json"; r.ContentLength = b.Length; using (var s = r.GetRequestStream()) s.Write(b, 0, b.Length); return Read(r); }
+        public List<DoubleItem> Doubles()
+        {
+            return Ask(() =>
+            {
+                Dictionary<string, object> a; try { a = Read(Request("GET", "/sync/doubles", 120000)); } catch (WebException e) { if (StatusOf(e) == 404) throw new IOException("Update the DICOM Server app first: this needs version 1.7.0 or newer."); throw; }
+                var l = new List<DoubleItem>(); foreach (Dictionary<string, object> x in (System.Collections.ArrayList)a["items"])
+                {
+                    var p = new List<DoublePatient>(); foreach (Dictionary<string, object> y in (System.Collections.ArrayList)x["patients"]) { var q = new DoublePatient { Uid = (string)y["uid"], Label = (string)y["label"], Name = ((string)y["first"] + " " + (string)y["last"]).Trim(), Number = Convert.ToString(y["number"]), Comment = Convert.ToString(y["comment"]), Created = (string)y["created"], Latest = (string)y["latest"], Studies = Convert.ToInt32(y["studies"]), Images = Convert.ToInt32(y["images"]), Archived = (bool)y["archived"] }; foreach (string f in (System.Collections.ArrayList)y["pictures"]) q.Pictures.Add(f); p.Add(q); }
+                    object score; x.TryGetValue("score", out score); for (int i = 1; i < p.Count; i++) l.Add(new DoubleItem { Key = (string)x["key"], Reason = (string)x["reason"], Score = Convert.ToInt32(score ?? 0), Two = new[] { p[0], p[i] }, Group = p.Count > 2 });      // three or more: each with the oldest
+                }
+                return l;
+            });
+        }
+        public long Merge(string from, string to) { return Ask(() => Convert.ToInt64(Post("/sync/merge", new Dictionary<string, object> { { "from", from }, { "to", to } })["n"])); }
+        public void Unmerge(long n) { Ask(() => Post("/sync/merge", new Dictionary<string, object> { { "undo", n } })); }
+        public void NotDouble(string key) { Ask(() => Post("/sync/notduplicate", new Dictionary<string, object> { { "key", key } })); }
         // one file straight from the server, checked; false when the server does not have it
         public bool Fetch(string name, string to)
         {
