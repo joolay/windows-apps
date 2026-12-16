@@ -72,6 +72,7 @@ DS Viewer Sync looks for a new version in github.com/joolay/windows-apps every 6
   - The file is not encrypted. Lock the drive away and keep a second copy.
   - New work on an archived patient brings the patient back by itself.
   - A second backup with images keeps its copies of archived images.
+- **Archive > Show patients without images** lists everyone without an X-ray or photo and clears the ones you tick. Patients added in the last 14 days, with a comment, or with images in the recycle bin are not ticked by themselves. Cleared patients go to the recycle bin on the server. The PC Sync page has the same list (DICOM Server 1.6.0).
 - **What this cannot save:** an image that was damaged before it had reached the server, changes that had not been sent when the database file itself was destroyed, or a drive that fails completely before its work was sent.
 
 ## Not tested yet
