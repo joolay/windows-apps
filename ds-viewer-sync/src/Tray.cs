@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("DS Viewer Sync")]
 [assembly: System.Reflection.AssemblyProduct("DS Viewer Sync")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
 
 namespace DsvCompanion
 {

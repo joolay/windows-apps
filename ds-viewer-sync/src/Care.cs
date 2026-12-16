@@ -92,6 +92,7 @@ namespace DsvCompanion
         // Call with DS Viewer and syncing stopped. Copies what is new since, then the database, checks it, and only then points to the new place.
         public static void Finish(Store st, string dest, string home)
         {
+            Directory.CreateDirectory(dest);   // a database without images has not made the folder yet
             CopyFiles(st, dest, null); string db = Path.Combine(dest, "companion.db"), tmp = db + ".part"; if (File.Exists(tmp)) File.Delete(tmp);
             lock (st.Gate)
             {
