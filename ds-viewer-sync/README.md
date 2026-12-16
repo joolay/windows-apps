@@ -54,6 +54,7 @@ DS Viewer Sync looks for a new version in github.com/joolay/windows-apps every 6
 
 - DS Viewer cannot open while DS Viewer Sync is not running. Keep **Start with Windows** ticked.
 - When no study is open, DS Viewer is refreshed by itself after a change on another PC. When the open patient changed, a message offers to refresh.
+- **New patients**: when a new patient comes from the server, DS Viewer is refreshed by itself, also with a study open (after 10 seconds without mouse or keyboard). It waits while an X-ray or photo is being taken, while a DS Viewer window with details is open and while a comment is being typed.
 - Two PCs changed the same detail: the newest is used and the other is listed under PC Sync. A deletion never removes work the deleting PC had not seen.
 - If two PCs fill the same study while apart, pictures that do not fit go to an extra study named "Extra images: the study was full". DS Viewer crashes when a study has more pictures than frames.
 - DS Viewer's editor deletes the original when you choose **Overwrite**. The original can be put back from the Recycle bin on the server.
@@ -72,7 +73,8 @@ DS Viewer Sync looks for a new version in github.com/joolay/windows-apps every 6
   - The file is not encrypted. Lock the drive away and keep a second copy.
   - New work on an archived patient brings the patient back by itself.
   - A second backup with images keeps its copies of archived images.
-- **Archive > Show patients without images** lists everyone without an X-ray or photo and clears the ones you tick. Patients added in the last 14 days, with a comment, or with images in the recycle bin are not ticked by themselves. Cleared patients go to the recycle bin on the server. The PC Sync page has the same list (DICOM Server 1.6.0).
+- **Archive > Possible duplicates** lists records with the same name or number, and names that differ by a few letters (the server compares them). Both are shown with their X-rays; merge them or say that they are different people. A merge can be undone. Nothing is merged by itself. Needs DICOM Server 1.7.0.
+- **Archive > Patients without images** lists everyone without an X-ray or photo and clears the ones you tick. Patients added in the last 14 days, with a comment, or with images in the recycle bin are not ticked by themselves. Cleared patients go to the recycle bin on the server. The PC Sync page has the same list (DICOM Server 1.6.0).
 - **What this cannot save:** an image that was damaged before it had reached the server, changes that had not been sent when the database file itself was destroyed, or a drive that fails completely before its work was sent.
 
 ## Not tested yet
@@ -88,5 +90,5 @@ The complete setup on a new PC; a real sensor, plate scanner or camera; videos a
 - `build.ps1` builds everything with the compiler included in Windows; `installer\build.ps1` then makes the installer in `dist`.
 - The server side is in github.com/joolay/umbrel-apps (`src/dicom-server`, `joolay-dicom-server`).
 - Tests need Node 22, the `yauzl` package and a copy of `src/dicom-server` at `umbrel\dicom-server`: `node tests\two-pcs.js tests\bin\dsv-local.exe <empty folder>` and `node tests\damage.js tests\bin\dsv-local.exe <empty folder> <DS Viewer test folder>`.
-- `build.ps1` also packs the server for a PC into the program: copy `src/dicom-server` to `umbrel\dicom-server` and run `npm ci` there first. `tests\server-pc.js` and `tests\update.js` test the server PC and the updates.
+- `build.ps1` also packs the server for a PC into the program: copy `src/dicom-server` to `umbrel\dicom-server` and run `npm ci` there first. `tests\server-pc.js` and `tests\update.js` test the server PC and the updates. `tests\refresh.js` tests the refresh with a stand-in DS Viewer.
 - `installer\release.ps1` signs `update.json` with the owner's key, which is not in this repository. Upload the installer first, then `update.json`.
