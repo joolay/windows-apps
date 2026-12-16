@@ -13,11 +13,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("DS Viewer Sync Setup")]
 [assembly: AssemblyProduct("DS Viewer Sync")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 static class Setup
 {
-    const string App = "DS Viewer Sync", Version = "1.3.0", Exe = "DS Viewer Sync.exe", Own = "DS Viewer Sync Setup.exe";
+    const string App = "DS Viewer Sync", Version = "1.4.0", Exe = "DS Viewer Sync.exe", Own = "DS Viewer Sync Setup.exe";
     static string dsv, links, startup, uninstallKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DS Viewer Sync", quit = "DSViewerSync-quit-7781"; static string run = ""; static bool quiet, start = true, remove; [DllImport("shell32.dll")] static extern void SHChangeNotify(int what, uint flags, IntPtr a, IntPtr b);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WritePrivateProfileString(string s, string k, string v, string f);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPrivateProfileString(string s, string k, string d, StringBuilder r, int n, string f);
